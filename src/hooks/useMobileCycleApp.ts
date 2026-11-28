@@ -103,7 +103,7 @@ export function useMobileCycleApp() {
       const healthRes = await apiRequest<{ ok?: boolean }>(
         targetUrl,
         "/api/health",
-        { timeoutMs: 5000 }
+        { timeoutMs: 35_000 }
       );
 
       if (!healthRes.ok || !healthRes.data.ok) {
@@ -127,7 +127,7 @@ export function useMobileCycleApp() {
       const wsRes = await apiRequest<WorkspacePayload>(
         targetUrl,
         "/api/workspace",
-        { token: activeToken, timeoutMs: 8000 }
+        { token: activeToken, timeoutMs: 35_000 }
       );
 
       if (wsRes.ok) {
