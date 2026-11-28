@@ -23,6 +23,8 @@ export type SyncStatus = "idle" | "connected" | "disconnected";
 
 interface WorkspacePayload {
   authenticated: boolean;
+  needsEmailConfirmation?: boolean;
+  email?: string;
   sessionToken?: string;
   user?: UserProfile & { email: string };
   couple?: CoupleLink | null;
@@ -223,7 +225,14 @@ export function useMobileCycleApp() {
   // -------------------------------------------------------------------------
 
   const signIn = useCallback(
-    async (email: string, password: string): Promise<{ error?: string }> => {
+    async (
+      email: string,
+      password: string
+    ): Promise<{
+      error?: string;
+      needsEmailConfirmation?: boolean;
+      email?: string;
+    }> => {
       const res = await apiRequest<WorkspacePayload>(
         apiUrlRef.current,
         "/api/auth/login",
@@ -234,7 +243,11 @@ export function useMobileCycleApp() {
       );
 
       if (!res.ok) {
-        return { error: res.data.error || "Connexion impossible." };
+        return {
+          error: res.data.error || "Connexion impossible.",
+          needsEmailConfirmation: res.data.needsEmailConfirmation,
+          email: res.data.email,
+        };
       }
 
       if (res.data.sessionToken) {
@@ -257,7 +270,11 @@ export function useMobileCycleApp() {
       password: string,
       displayName: string,
       role: UserRole
-    ): Promise<{ error?: string }> => {
+    ): Promise<{
+      error?: string;
+      needsEmailConfirmation?: boolean;
+      email?: string;
+    }> => {
       const res = await apiRequest<WorkspacePayload>(
         apiUrlRef.current,
         "/api/auth/signup",
@@ -269,6 +286,13 @@ export function useMobileCycleApp() {
 
       if (!res.ok) {
         return { error: res.data.error || "Inscription impossible." };
+      }
+
+      if (res.data.needsEmailConfirmation) {
+        return {
+          needsEmailConfirmation: true,
+          email: res.data.email || email,
+        };
       }
 
       if (res.data.sessionToken) {
@@ -283,6 +307,54 @@ export function useMobileCycleApp() {
       return {};
     },
     [applyWorkspace]
+  );
+
+  const requestPasswordReset = useCallback(
+    async (
+      email: string
+    ): Promise<{ error?: string; message?: string }> => {
+      const res = await apiRequest<{ message?: string }>(
+        apiUrlRef.current,
+        "/api/auth/forgot-password",
+        {
+          method: "POST",
+          body: { email },
+        }
+      );
+      if (!res.ok) {
+        return {
+          error:
+            res.data.error ||
+            "Impossible d'envoyer l'email de réinitialisation.",
+        };
+      }
+      return { message: res.data.message };
+    },
+    []
+  );
+
+  const resendVerification = useCallback(
+    async (
+      email: string
+    ): Promise<{ error?: string; message?: string }> => {
+      const res = await apiRequest<{ message?: string }>(
+        apiUrlRef.current,
+        "/api/auth/resend-verification",
+        {
+          method: "POST",
+          body: { email },
+        }
+      );
+      if (!res.ok) {
+        return {
+          error:
+            res.data.error ||
+            "Impossible de renvoyer l'email de confirmation.",
+        };
+      }
+      return { message: res.data.message };
+    },
+    []
   );
 
   const signOut = useCallback(async () => {
@@ -714,6 +786,8 @@ export function useMobileCycleApp() {
     refreshData,
     signIn,
     signUp,
+    requestPasswordReset,
+    resendVerification,
     signOut,
     signOutAllDevices,
     enterDemoMode,

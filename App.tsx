@@ -130,13 +130,13 @@ function LuneMobileContent() {
       <SafeAreaView style={styles.root}>
         <StatusBar style="dark" />
         <AuthScreen
-          apiUrl={app.apiUrl}
           serverOnline={app.serverOnline}
           serverError={app.serverError}
-          onUpdateApiUrl={app.updateApiUrl}
           onRetryConnection={app.refreshData}
           onSignIn={app.signIn}
           onSignUp={app.signUp}
+          onForgotPassword={app.requestPasswordReset}
+          onResendVerification={app.resendVerification}
           onEnterDemo={app.enterDemoMode}
         />
       </SafeAreaView>

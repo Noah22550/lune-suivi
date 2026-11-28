@@ -11,88 +11,146 @@ import {
   View,
 } from "react-native";
 import {
-  Database,
+  ArrowLeft,
+  CheckCircle2,
   Eye,
+  EyeOff,
   Heart,
   Info,
   Lock,
   Mail,
   Moon,
   RefreshCw,
-  Server,
   User,
 } from "lucide-react-native";
 import { COLORS } from "../theme";
 import type { UserRole } from "../types/cycle";
 
 interface AuthScreenProps {
-  apiUrl: string;
   serverOnline: boolean;
   serverError: string | null;
-  onUpdateApiUrl: (url: string) => Promise<void>;
   onRetryConnection: () => Promise<void>;
-  onSignIn: (email: string, password: string) => Promise<{ error?: string }>;
+  onSignIn: (
+    email: string,
+    password: string
+  ) => Promise<{
+    error?: string;
+    needsEmailConfirmation?: boolean;
+    email?: string;
+  }>;
   onSignUp: (
     email: string,
     password: string,
     displayName: string,
     role: UserRole
-  ) => Promise<{ error?: string }>;
+  ) => Promise<{
+    error?: string;
+    needsEmailConfirmation?: boolean;
+    email?: string;
+  }>;
+  onForgotPassword: (
+    email: string
+  ) => Promise<{ error?: string; message?: string }>;
+  onResendVerification: (
+    email: string
+  ) => Promise<{ error?: string; message?: string }>;
   onEnterDemo: (role?: UserRole) => void;
 }
 
+type AuthView = "login" | "signup" | "forgot" | "verify_sent";
+
 export function AuthScreen({
-  apiUrl,
   serverOnline,
   serverError,
-  onUpdateApiUrl,
   onRetryConnection,
   onSignIn,
   onSignUp,
+  onForgotPassword,
+  onResendVerification,
   onEnterDemo,
 }: AuthScreenProps) {
-  const [tab, setTab] = useState<"login" | "signup">("login");
+  const [view, setView] = useState<AuthView>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [role, setRole] = useState<UserRole>("primary");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const [showServerConfig, setShowServerConfig] = useState(false);
-  const [serverDraft, setServerDraft] = useState(apiUrl);
-  const [checkingServer, setCheckingServer] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
 
   async function handleSubmit() {
     setError(null);
+    setInfoMessage(null);
+    setUnverifiedEmail(null);
     setSubmitting(true);
     try {
-      const res =
-        tab === "login"
-          ? await onSignIn(email, password)
-          : await onSignUp(email, password, displayName, role);
-      if (res.error) setError(res.error);
+      if (view === "forgot") {
+        const res = await onForgotPassword(email);
+        if (res.error) setError(res.error);
+        else {
+          setInfoMessage(
+            res.message ||
+              "Si un compte correspond à cette adresse, un lien de réinitialisation vient d'être envoyé."
+          );
+        }
+        return;
+      }
+
+      if (view === "login") {
+        const res = await onSignIn(email, password);
+        if (res.needsEmailConfirmation) {
+          setUnverifiedEmail(res.email || email);
+          setError(
+            res.error ||
+              "Veuillez confirmer votre adresse email avant de vous connecter."
+          );
+        } else if (res.error) {
+          setError(res.error);
+        }
+      } else if (view === "signup") {
+        const res = await onSignUp(email, password, displayName, role);
+        if (res.error) {
+          setError(res.error);
+        } else if (res.needsEmailConfirmation) {
+          setUnverifiedEmail(res.email || email);
+          setView("verify_sent");
+        }
+      }
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleSaveServer() {
-    setCheckingServer(true);
+  async function handleResend() {
+    const target = unverifiedEmail || email;
+    if (!target) return;
+    setResending(true);
+    setError(null);
+    setInfoMessage(null);
     try {
-      await onUpdateApiUrl(serverDraft);
-      setShowServerConfig(false);
+      const res = await onResendVerification(target);
+      if (res.error) setError(res.error);
+      else {
+        setInfoMessage(
+          res.message || "Un nouvel email de confirmation a été envoyé."
+        );
+      }
     } finally {
-      setCheckingServer(false);
+      setResending(false);
     }
   }
 
   async function handleRetry() {
-    setCheckingServer(true);
+    setRetrying(true);
     try {
       await onRetryConnection();
     } finally {
-      setCheckingServer(false);
+      setRetrying(false);
     }
   }
 
@@ -115,267 +173,411 @@ export function AuthScreen({
           <Text style={styles.brandSubtitle}>
             Suivi de cycle synchronisé en temps réel pour votre couple.
           </Text>
-
-          {/* Server status pill */}
-          <Pressable
-            onPress={() => {
-              setServerDraft(apiUrl);
-              setShowServerConfig((v) => !v);
-            }}
-            style={[
-              styles.statusPill,
-              serverOnline ? styles.statusOnline : styles.statusOffline,
-            ]}
-          >
-            <Database
-              size={13}
-              color={serverOnline ? COLORS.emeraldText : COLORS.amberText}
-            />
-            <Text
-              style={[
-                styles.statusPillText,
-                { color: serverOnline ? COLORS.emeraldText : COLORS.amberText },
-              ]}
-            >
-              {serverOnline
-                ? "Serveur Lune connecté"
-                : "Serveur hors ligne · Configurer"}
-            </Text>
-          </Pressable>
         </View>
 
-        {/* Server offline or config panel */}
-        {(!serverOnline || showServerConfig) && (
-          <View style={styles.serverCard}>
-            <View style={styles.rowGap}>
-              <Server size={16} color={COLORS.coral500} />
-              <Text style={styles.serverTitle}>Adresse du serveur Lune</Text>
-            </View>
-            {!serverOnline && serverError && (
-              <Text style={styles.serverErrorText}>{serverError}</Text>
-            )}
-            <TextInput
-              value={serverDraft}
-              onChangeText={setServerDraft}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              placeholder="http://192.168.1.X:3000 ou https://..."
-              placeholderTextColor={COLORS.textMuted}
-              style={styles.serverInput}
-            />
-            <View style={styles.serverActions}>
-              <Pressable
-                onPress={handleSaveServer}
-                disabled={checkingServer}
-                style={styles.serverSaveBtn}
-              >
-                {checkingServer ? (
-                  <ActivityIndicator size="small" color={COLORS.white} />
-                ) : (
-                  <Text style={styles.serverSaveText}>Tester &amp; enregistrer</Text>
-                )}
-              </Pressable>
-              <Pressable
-                onPress={handleRetry}
-                disabled={checkingServer}
-                style={styles.serverRetryBtn}
-              >
-                <RefreshCw size={14} color={COLORS.textPrimary} />
-              </Pressable>
-            </View>
+        {/* Service offline alert */}
+        {!serverOnline && (
+          <View style={styles.offlineCard}>
+            <Text style={styles.offlineText}>
+              {serverError ||
+                "Le service se réveille ou est momentanément indisponible. Réessayez dans quelques secondes."}
+            </Text>
+            <Pressable
+              onPress={handleRetry}
+              disabled={retrying}
+              style={styles.retryBtn}
+            >
+              {retrying ? (
+                <ActivityIndicator size="small" color={COLORS.white} />
+              ) : (
+                <>
+                  <RefreshCw size={14} color={COLORS.white} />
+                  <Text style={styles.retryText}>Réessayer</Text>
+                </>
+              )}
+            </Pressable>
           </View>
         )}
 
         {/* Auth Card */}
         <View style={styles.card}>
-          {/* Tabs */}
-          <View style={styles.tabTrack}>
-            <Pressable
-              onPress={() => {
-                setTab("login");
-                setError(null);
-              }}
-              style={[styles.tabBtn, tab === "login" && styles.tabBtnActive]}
-            >
-              <Text
-                style={[
-                  styles.tabText,
-                  tab === "login" && styles.tabTextActive,
-                ]}
-              >
-                Connexion
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setTab("signup");
-                setError(null);
-              }}
-              style={[styles.tabBtn, tab === "signup" && styles.tabBtnActive]}
-            >
-              <Text
-                style={[
-                  styles.tabText,
-                  tab === "signup" && styles.tabTextActive,
-                ]}
-              >
-                Créer un compte
-              </Text>
-            </Pressable>
-          </View>
-
-          {tab === "signup" && (
-            <View style={styles.section}>
-              <Text style={styles.labelUpper}>Votre rôle dans le couple</Text>
-              <Pressable
-                onPress={() => setRole("primary")}
-                style={[
-                  styles.roleCard,
-                  role === "primary" && styles.roleCardPrimary,
-                ]}
-              >
-                <View
-                  style={[
-                    styles.roleIconBox,
-                    role === "primary" && { backgroundColor: COLORS.coral500 },
-                  ]}
-                >
-                  <Heart
-                    size={16}
-                    color={
-                      role === "primary" ? COLORS.white : COLORS.textSecondary
-                    }
-                  />
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.roleTitle}>
-                    Partenaire principale (Suivi)
-                  </Text>
-                  <Text style={styles.roleDesc}>
-                    J&apos;ajoute mes règles, rapports, symptômes et notes.
-                  </Text>
-                </View>
-              </Pressable>
-
-              <Pressable
-                onPress={() => setRole("partner")}
-                style={[
-                  styles.roleCard,
-                  role === "partner" && styles.roleCardPartner,
-                ]}
-              >
-                <View
-                  style={[
-                    styles.roleIconBox,
-                    role === "partner" && { backgroundColor: COLORS.textPrimary },
-                  ]}
-                >
-                  <Eye
-                    size={16}
-                    color={
-                      role === "partner" ? COLORS.white : COLORS.textSecondary
-                    }
-                  />
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.roleTitle}>
-                    Partenaire (Copain · Lecture seule)
-                  </Text>
-                  <Text style={styles.roleDesc}>
-                    Je consulte son calendrier et ses indications en temps réel.
-                  </Text>
-                </View>
-              </Pressable>
-
-              <Text style={styles.fieldLabel}>Prénom ou surnom</Text>
-              <View style={styles.inputRow}>
-                <User size={16} color={COLORS.textMuted} />
-                <TextInput
-                  value={displayName}
-                  onChangeText={setDisplayName}
-                  placeholder={role === "primary" ? "Ex : Camille" : "Ex : Lucas"}
-                  placeholderTextColor={COLORS.textMuted}
-                  maxLength={60}
-                  style={styles.input}
-                />
+          {view === "verify_sent" ? (
+            <View style={styles.centerBlock}>
+              <View style={styles.successCircle}>
+                <CheckCircle2 size={26} color={COLORS.emeraldText} />
               </View>
-            </View>
-          )}
-
-          <View style={styles.section}>
-            <Text style={styles.fieldLabel}>Adresse email</Text>
-            <View style={styles.inputRow}>
-              <Mail size={16} color={COLORS.textMuted} />
-              <TextInput
-                value={email}
-                onChangeText={setEmail}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="email-address"
-                placeholder="vous@exemple.fr"
-                placeholderTextColor={COLORS.textMuted}
-                style={styles.input}
-              />
-            </View>
-          </View>
-
-          <View style={styles.section}>
-            <Text style={styles.fieldLabel}>Mot de passe</Text>
-            <View style={styles.inputRow}>
-              <Lock size={16} color={COLORS.textMuted} />
-              <TextInput
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry
-                placeholder={
-                  tab === "signup"
-                    ? "8 caractères min. (lettres + chiffres)"
-                    : "Votre mot de passe"
-                }
-                placeholderTextColor={COLORS.textMuted}
-                style={styles.input}
-              />
-            </View>
-          </View>
-
-          {error && (
-            <View style={styles.errorBox}>
-              <Info size={15} color={COLORS.redText} />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          )}
-
-          <Pressable
-            onPress={handleSubmit}
-            disabled={submitting || !serverOnline}
-            style={({ pressed }) => [
-              styles.submitBtn,
-              (!serverOnline || submitting) && styles.submitBtnDisabled,
-              pressed && styles.pressed,
-            ]}
-          >
-            {submitting ? (
-              <ActivityIndicator color={COLORS.white} />
-            ) : (
-              <Text style={styles.submitText}>
-                {tab === "login" ? "Se connecter" : "Créer mon espace Lune"}
+              <Text style={styles.cardTitle}>Confirmez votre email</Text>
+              <Text style={styles.cardDesc}>
+                Un email de confirmation a été envoyé à{" "}
+                <Text style={{ fontWeight: "700", color: COLORS.textPrimary }}>
+                  {unverifiedEmail || email}
+                </Text>
+                . Cliquez sur le lien reçu pour activer votre compte.
               </Text>
-            )}
-          </Pressable>
 
-          <View style={styles.demoFooter}>
-            <Pressable onPress={() => onEnterDemo("primary")}>
-              <Text style={styles.demoLink}>
-                Ou essayer en mode démo hors ligne →
+              {infoMessage && (
+                <View style={styles.infoBox}>
+                  <Text style={styles.infoText}>{infoMessage}</Text>
+                </View>
+              )}
+              {error && (
+                <View style={styles.errorBox}>
+                  <Text style={styles.errorText}>{error}</Text>
+                </View>
+              )}
+
+              <Pressable
+                onPress={() => {
+                  setView("login");
+                  setError(null);
+                  setInfoMessage(null);
+                }}
+                style={styles.submitBtn}
+              >
+                <Text style={styles.submitText}>Aller à la connexion</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleResend}
+                disabled={resending}
+                style={styles.secondaryBtn}
+              >
+                {resending ? (
+                  <ActivityIndicator size="small" color={COLORS.textPrimary} />
+                ) : (
+                  <Text style={styles.secondaryBtnText}>
+                    Renvoyer l&apos;email de confirmation
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          ) : view === "forgot" ? (
+            <View style={{ gap: 14 }}>
+              <Pressable
+                onPress={() => {
+                  setView("login");
+                  setError(null);
+                  setInfoMessage(null);
+                }}
+                style={styles.backRow}
+              >
+                <ArrowLeft size={14} color={COLORS.textSecondary} />
+                <Text style={styles.backText}>Retour à la connexion</Text>
+              </Pressable>
+
+              <Text style={styles.cardTitle}>Mot de passe oublié</Text>
+              <Text style={styles.cardDescLeft}>
+                Saisissez votre adresse email : vous recevrez un lien sécurisé
+                valable 1 heure pour créer un nouveau mot de passe.
               </Text>
-            </Pressable>
-          </View>
+
+              <View style={styles.section}>
+                <Text style={styles.fieldLabel}>Adresse email</Text>
+                <View style={styles.inputRow}>
+                  <Mail size={16} color={COLORS.textMuted} />
+                  <TextInput
+                    value={email}
+                    onChangeText={setEmail}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                    placeholder="vous@exemple.fr"
+                    placeholderTextColor={COLORS.textMuted}
+                    style={styles.input}
+                  />
+                </View>
+              </View>
+
+              {infoMessage && (
+                <View style={styles.infoBox}>
+                  <Text style={styles.infoText}>{infoMessage}</Text>
+                </View>
+              )}
+              {error && (
+                <View style={styles.errorBox}>
+                  <Info size={15} color={COLORS.redText} />
+                  <Text style={styles.errorText}>{error}</Text>
+                </View>
+              )}
+
+              <Pressable
+                onPress={handleSubmit}
+                disabled={submitting || !serverOnline}
+                style={[
+                  styles.submitBtn,
+                  (!serverOnline || submitting) && styles.submitBtnDisabled,
+                ]}
+              >
+                {submitting ? (
+                  <ActivityIndicator color={COLORS.white} />
+                ) : (
+                  <Text style={styles.submitText}>
+                    Envoyer le lien par email
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          ) : (
+            <>
+              <View style={styles.tabTrack}>
+                <Pressable
+                  onPress={() => {
+                    setView("login");
+                    setError(null);
+                    setInfoMessage(null);
+                    setUnverifiedEmail(null);
+                  }}
+                  style={[styles.tabBtn, view === "login" && styles.tabBtnActive]}
+                >
+                  <Text
+                    style={[
+                      styles.tabText,
+                      view === "login" && styles.tabTextActive,
+                    ]}
+                  >
+                    Connexion
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setView("signup");
+                    setError(null);
+                    setInfoMessage(null);
+                    setUnverifiedEmail(null);
+                  }}
+                  style={[
+                    styles.tabBtn,
+                    view === "signup" && styles.tabBtnActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tabText,
+                      view === "signup" && styles.tabTextActive,
+                    ]}
+                  >
+                    Créer un compte
+                  </Text>
+                </Pressable>
+              </View>
+
+              {view === "signup" && (
+                <View style={styles.section}>
+                  <Text style={styles.labelUpper}>
+                    Votre rôle dans le couple
+                  </Text>
+                  <Pressable
+                    onPress={() => setRole("primary")}
+                    style={[
+                      styles.roleCard,
+                      role === "primary" && styles.roleCardPrimary,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.roleIconBox,
+                        role === "primary" && {
+                          backgroundColor: COLORS.coral500,
+                        },
+                      ]}
+                    >
+                      <Heart
+                        size={16}
+                        color={
+                          role === "primary"
+                            ? COLORS.white
+                            : COLORS.textSecondary
+                        }
+                      />
+                    </View>
+                    <View style={styles.flex}>
+                      <Text style={styles.roleTitle}>
+                        Partenaire principale (Suivi)
+                      </Text>
+                      <Text style={styles.roleDesc}>
+                        J&apos;ajoute mes règles, rapports, symptômes et notes.
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setRole("partner")}
+                    style={[
+                      styles.roleCard,
+                      role === "partner" && styles.roleCardPartner,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.roleIconBox,
+                        role === "partner" && {
+                          backgroundColor: COLORS.textPrimary,
+                        },
+                      ]}
+                    >
+                      <Eye
+                        size={16}
+                        color={
+                          role === "partner"
+                            ? COLORS.white
+                            : COLORS.textSecondary
+                        }
+                      />
+                    </View>
+                    <View style={styles.flex}>
+                      <Text style={styles.roleTitle}>
+                        Partenaire (Copain · Lecture seule)
+                      </Text>
+                      <Text style={styles.roleDesc}>
+                        Je consulte son calendrier et ses indications en temps
+                        réel.
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  <Text style={styles.fieldLabel}>Prénom ou surnom</Text>
+                  <View style={styles.inputRow}>
+                    <User size={16} color={COLORS.textMuted} />
+                    <TextInput
+                      value={displayName}
+                      onChangeText={setDisplayName}
+                      placeholder={
+                        role === "primary" ? "Ex : Camille" : "Ex : Lucas"
+                      }
+                      placeholderTextColor={COLORS.textMuted}
+                      maxLength={60}
+                      style={styles.input}
+                    />
+                  </View>
+                </View>
+              )}
+
+              <View style={styles.section}>
+                <Text style={styles.fieldLabel}>Adresse email</Text>
+                <View style={styles.inputRow}>
+                  <Mail size={16} color={COLORS.textMuted} />
+                  <TextInput
+                    value={email}
+                    onChangeText={setEmail}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                    placeholder="vous@exemple.fr"
+                    placeholderTextColor={COLORS.textMuted}
+                    style={styles.input}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.section}>
+                <View style={styles.passwordLabelRow}>
+                  <Text style={styles.fieldLabel}>Mot de passe</Text>
+                  {view === "login" && (
+                    <Pressable
+                      onPress={() => {
+                        setView("forgot");
+                        setError(null);
+                        setInfoMessage(null);
+                      }}
+                    >
+                      <Text style={styles.forgotLink}>
+                        Mot de passe oublié ?
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+                <View style={styles.inputRow}>
+                  <Lock size={16} color={COLORS.textMuted} />
+                  <TextInput
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry={!showPassword}
+                    placeholder={
+                      view === "signup"
+                        ? "8 caractères min. (lettres + chiffres)"
+                        : "Votre mot de passe"
+                    }
+                    placeholderTextColor={COLORS.textMuted}
+                    style={styles.input}
+                  />
+                  <Pressable
+                    onPress={() => setShowPassword((v) => !v)}
+                    hitSlop={8}
+                    accessibilityLabel={
+                      showPassword
+                        ? "Masquer le mot de passe"
+                        : "Afficher le mot de passe"
+                    }
+                  >
+                    {showPassword ? (
+                      <EyeOff size={18} color={COLORS.textSecondary} />
+                    ) : (
+                      <Eye size={18} color={COLORS.textSecondary} />
+                    )}
+                  </Pressable>
+                </View>
+              </View>
+
+              {infoMessage && (
+                <View style={styles.infoBox}>
+                  <Text style={styles.infoText}>{infoMessage}</Text>
+                </View>
+              )}
+
+              {error && (
+                <View style={styles.errorCard}>
+                  <View style={styles.errorRow}>
+                    <Info size={15} color={COLORS.redText} />
+                    <Text style={styles.errorText}>{error}</Text>
+                  </View>
+                  {unverifiedEmail && (
+                    <Pressable
+                      onPress={handleResend}
+                      disabled={resending}
+                      style={{ marginTop: 6 }}
+                    >
+                      <Text style={styles.resendInlineText}>
+                        {resending
+                          ? "Envoi en cours…"
+                          : "Renvoyer l'email de confirmation"}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+
+              <Pressable
+                onPress={handleSubmit}
+                disabled={submitting || !serverOnline}
+                style={({ pressed }) => [
+                  styles.submitBtn,
+                  (!serverOnline || submitting) && styles.submitBtnDisabled,
+                  pressed && styles.pressed,
+                ]}
+              >
+                {submitting ? (
+                  <ActivityIndicator color={COLORS.white} />
+                ) : (
+                  <Text style={styles.submitText}>
+                    {view === "login"
+                      ? "Se connecter"
+                      : "Créer mon espace Lune"}
+                  </Text>
+                )}
+              </Pressable>
+
+              <View style={styles.demoFooter}>
+                <Pressable onPress={() => onEnterDemo("primary")}>
+                  <Text style={styles.demoLink}>
+                    Ou essayer en mode démo hors ligne →
+                  </Text>
+                </Pressable>
+              </View>
+            </>
+          )}
         </View>
 
         <Text style={styles.securityFootnote}>
-          Token stocké dans le trousseau chiffré du téléphone · Notes chiffrées
-          AES-256-GCM.
+          Espace privé et chiffré, réservé exclusivement à votre couple.
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -420,83 +622,33 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingHorizontal: 16,
   },
-  statusPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-    marginTop: 4,
-  },
-  statusOnline: {
-    backgroundColor: COLORS.emeraldBg,
-    borderColor: COLORS.emeraldBorder,
-  },
-  statusOffline: {
+  offlineCard: {
     backgroundColor: COLORS.amberBg,
-    borderColor: COLORS.amberBorder,
-  },
-  statusPillText: {
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  serverCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: 22,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 16,
+    borderColor: COLORS.amberBorder,
+    borderRadius: 20,
+    padding: 14,
     gap: 10,
   },
-  rowGap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  serverTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: COLORS.textPrimary,
-  },
-  serverErrorText: {
+  offlineText: {
     fontSize: 12,
     color: COLORS.amberText,
     lineHeight: 17,
   },
-  serverInput: {
-    backgroundColor: COLORS.bgApp,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 13,
-    color: COLORS.textPrimary,
-  },
-  serverActions: {
+  retryBtn: {
     flexDirection: "row",
-    gap: 8,
-  },
-  serverSaveBtn: {
-    flex: 1,
-    backgroundColor: COLORS.textPrimary,
-    borderRadius: 12,
-    paddingVertical: 10,
     alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 6,
+    backgroundColor: COLORS.amberText,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
   },
-  serverSaveText: {
+  retryText: {
     color: COLORS.white,
     fontSize: 12,
     fontWeight: "700",
-  },
-  serverRetryBtn: {
-    width: 42,
-    borderRadius: 12,
-    backgroundColor: COLORS.bgSoft,
-    alignItems: "center",
-    justifyContent: "center",
   },
   card: {
     backgroundColor: COLORS.white,
@@ -505,6 +657,45 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     padding: 20,
     gap: 14,
+  },
+  centerBlock: {
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 6,
+  },
+  successCircle: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: COLORS.emeraldBg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cardTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+  },
+  cardDesc: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    lineHeight: 19,
+  },
+  cardDescLeft: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    lineHeight: 19,
+  },
+  backRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  backText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.textSecondary,
   },
   tabTrack: {
     flexDirection: "row",
@@ -576,11 +767,21 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginTop: 2,
   },
+  passwordLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
   fieldLabel: {
     fontSize: 12,
     fontWeight: "600",
     color: COLORS.textSecondary,
     marginTop: 2,
+  },
+  forgotLink: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.coral500,
   },
   inputRow: {
     flexDirection: "row",
@@ -598,7 +799,21 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.textPrimary,
   },
+  infoBox: {
+    width: "100%",
+    backgroundColor: COLORS.emeraldBg,
+    borderWidth: 1,
+    borderColor: COLORS.emeraldBorder,
+    borderRadius: 14,
+    padding: 12,
+  },
+  infoText: {
+    fontSize: 12,
+    color: COLORS.emeraldText,
+    lineHeight: 17,
+  },
   errorBox: {
+    width: "100%",
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
@@ -608,17 +823,49 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 12,
   },
+  errorCard: {
+    width: "100%",
+    backgroundColor: COLORS.redBg,
+    borderWidth: 1,
+    borderColor: COLORS.redBorder,
+    borderRadius: 14,
+    padding: 12,
+  },
+  errorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
   errorText: {
     flex: 1,
     fontSize: 12,
     color: COLORS.redText,
   },
+  resendInlineText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.redText,
+    textDecorationLine: "underline",
+  },
   submitBtn: {
+    width: "100%",
     backgroundColor: COLORS.coral500,
     borderRadius: 16,
     paddingVertical: 15,
     alignItems: "center",
     marginTop: 4,
+  },
+  secondaryBtn: {
+    width: "100%",
+    backgroundColor: COLORS.bgSoft,
+    borderRadius: 16,
+    paddingVertical: 13,
+    alignItems: "center",
+  },
+  secondaryBtnText: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: "700",
   },
   submitBtnDisabled: {
     opacity: 0.45,
